@@ -1,6 +1,7 @@
 import { isBonifiedOrder, listStatus, orderGroup, storedARS } from "../../lib/order-tracking/list-model";
 import { dateLabel, variantLabels } from "../../lib/order-tracking/view-model";
 import { OrderShipments } from "../../components/OrderShipments";
+import { OrderProductDescription } from "../../components/OrderProductDescription";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState, useRef } from "react";
 import {
@@ -549,49 +550,56 @@ export default function OrderDetailScreen() {
 
               return (
                 <View
-                  key={`${item.productId || item.slug || item.title}-${index}`}
-                  style={styles.itemRow}
+                  key={`${order._id}:${item.productId || item.slug || item.title}-${index}`}
+                  style={styles.itemCard}
                 >
-                  <View style={styles.itemImageBox}>
-                    {imageUrl ? (
-                      <Image
-                        source={{ uri: imageUrl }}
-                        style={styles.itemImage}
-                      />
-                    ) : (
-                      <MaterialCommunityIcons
-                        name="package-variant-closed"
-                        size={26}
-                        color={navy}
-                      />
-                    )}
-                  </View>
+                  <View style={styles.itemRow}>
+                    <View style={styles.itemImageBox}>
+                      {imageUrl ? (
+                        <Image
+                          source={{ uri: imageUrl }}
+                          style={styles.itemImage}
+                        />
+                      ) : (
+                        <MaterialCommunityIcons
+                          name="package-variant-closed"
+                          size={26}
+                          color={navy}
+                        />
+                      )}
+                    </View>
 
-                  <View style={styles.itemInfo}>
-                    <Text style={styles.itemBrand}>{getItemBrand(item)}</Text>
-                    <Text style={styles.itemTitle} numberOfLines={2}>
-                      {item.title || "Producto ShopX"}
-                    </Text>
+                    <View style={styles.itemInfo}>
+                      <Text style={styles.itemBrand}>{getItemBrand(item)}</Text>
+                      <Text style={styles.itemTitle} numberOfLines={2}>
+                        {item.title || "Producto ShopX"}
+                      </Text>
 
-                    {variantLabels(item.selections).map(label => <Text key={label} style={styles.itemMeta}>{label}</Text>)}
-                    <View style={styles.itemMetaRow}>
-                      <Text style={styles.itemMeta}>Cantidad: {quantity}</Text>
-                      <Text style={styles.itemMeta}>Importe del producto</Text>
+                      {variantLabels(item.selections).map(label => <Text key={label} style={styles.itemMeta}>{label}</Text>)}
+                      <View style={styles.itemMetaRow}>
+                        <Text style={styles.itemMeta}>Cantidad: {quantity}</Text>
+                        <Text style={styles.itemMeta}>Importe del producto</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.itemPriceBlock}>
+                      <Text style={styles.itemPrice}>
+                        {lineTotalUSD > 0
+                          ? `USD ${formatUSD(lineTotalUSD)}`
+                          : "Consultar"}
+                      </Text>
+                      {quantity > 1 && unitPriceUSD > 0 ? (
+                        <Text style={styles.itemPriceUSD}>
+                          USD {formatUSD(unitPriceUSD)} c/u
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
-
-                  <View style={styles.itemPriceBlock}>
-                    <Text style={styles.itemPrice}>
-                      {lineTotalUSD > 0
-                        ? `USD ${formatUSD(lineTotalUSD)}`
-                        : "Consultar"}
-                    </Text>
-                    {quantity > 1 && unitPriceUSD > 0 ? (
-                      <Text style={styles.itemPriceUSD}>
-                        USD {formatUSD(unitPriceUSD)} c/u
-                      </Text>
-                    ) : null}
-                  </View>
+                  <OrderProductDescription
+                    orderId={order._id || order.orderNumber}
+                    itemIndex={index}
+                    title={item.title || "Producto ShopX"}
+                  />
                 </View>
               );
             })}
@@ -989,15 +997,17 @@ const styles = StyleSheet.create({
     marginTop: 14,
     gap: 12,
   },
-  itemRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
+  itemCard: {
     borderRadius: 20,
     backgroundColor: softCard,
     borderWidth: 1,
     borderColor: border,
     padding: 12,
+  },
+  itemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
   },
   itemImageBox: {
     width: 66,
