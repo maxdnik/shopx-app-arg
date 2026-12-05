@@ -2,6 +2,8 @@ import { getProductImages, type ShopXProduct } from "./api";
 import { request } from "./request";
 
 export function finalPriceUSD(product: ShopXProduct): number {
+  if (product.checkoutEnabled === false || product.freightRequiresReview ||
+      (product.pricingStatus && product.pricingStatus !== "ready")) return 0;
   // A source/USA price must never be presented as the delivered price.
   const candidates = [product.pricing?.finalUSD, product.pricing?.totalFinal, product.finalPriceUSD, product.estimatedUSD];
   return candidates.map(Number).find((price) => Number.isFinite(price) && price > 0) || 0;
@@ -23,7 +25,7 @@ export function visibleStorefrontProducts(products: ShopXProduct[]) {
   const seen = new Set<string>();
   return products.filter((product) => {
     const key = product.slug || product._id || product.id;
-    if (!key || seen.has(key) || product.available === false || !finalPriceUSD(product)) return false;
+    if (!key || seen.has(key) || product.available === false || (!finalPriceUSD(product) && !product.pricingStatus)) return false;
     if (!getProductImages(product).some((url) => !/placeholder/i.test(url))) return false;
     seen.add(key);
     return true;

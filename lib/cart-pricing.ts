@@ -1,3 +1,4 @@
+import { purchaseIdentity } from "./product-identity";
 import type { DomesticPricingDestination } from "./api";
 import type { CartItem } from "./cart-store";
 import { request } from "./request";
@@ -75,11 +76,12 @@ export function checkoutItems(items: CartItem[]) {
     slug: product.slug,
     sourceUrl: product.sourceUrl,
     quantity,
+    ...purchaseIdentity(product),
     variantId:
-      product.selectedVariant?.sourceVariantId ||
+      product.sourceVariantId || product.selectedVariant?.sourceVariantId ||
       product.selectedVariantId ||
       product.selectedVariant?.id,
-    sku: product.selectedVariant?.sku,
+    sku: product.selectedVariant?.sku || product.sku,
     selectedOptions: product.selectedOptions || {},
     selections: product.selectedOptions || {},
   }));

@@ -1,3 +1,4 @@
+import { catalogSizeKey, catalogSizeLabel } from "./catalog-selector-identity";
 // lib/api.ts
 import { buildApiUrl } from "./config";
 
@@ -32,6 +33,7 @@ export type ProductOptionGroup = {
 
 export type SelectedProductVariant = {
   id?: string;
+  sourceVariantId?: string;
   sku?: string;
   title?: string;
   priceUSD?: number;
@@ -50,6 +52,9 @@ export type ShopXProduct = {
   priceUSD?: number;
   estimatedUSD?: number;
   finalPriceUSD?: number;
+  pricingStatus?: "ready" | "review" | "unavailable";
+  checkoutEnabled?: boolean;
+  freightRequiresReview?: boolean;
   description?: string;
   category?: ProductCategory;
   categoryLabel?: string;
@@ -63,6 +68,14 @@ export type ShopXProduct = {
   sourceRaw?: any;
   source?: string;
   sourceUrl?: string;
+  sourceId?: string;
+  offerId?: string;
+  model?: string;
+  condition?: string;
+  pack?: string | number;
+  sizeSystem?: string;
+  sourceVariantId?: string;
+  sku?: string;
   externalId?: string;
   weightKg?: number;
   weight?: number;
@@ -179,16 +192,8 @@ function titleCaseLabel(value: any) {
   if (normalized.includes("color") || normalized.includes("colour"))
     return "Color";
 
-  if (
-    normalized.includes("size") ||
-    normalized.includes("sizes") ||
-    normalized.includes("talle") ||
-    normalized.includes("talla") ||
-    normalized.includes("shoe size") ||
-    normalized.includes("us size")
-  ) {
-    return "Talle";
-  }
+  const sizeKey = catalogSizeKey(original);
+  if (sizeKey) return catalogSizeLabel(sizeKey)!;
 
   if (normalized.includes("memory") || normalized.includes("memoria"))
     return "Memoria";
@@ -589,7 +594,10 @@ function extractVariantSelectedOptions(
         variant?.storageSize,
     ],
     ["Memoria", variant?.memory || variant?.ram],
-    ["Talle", variant?.size || variant?.shoeSize || variant?.usSize],
+    ["Talle", variant?.size || variant?.shoeSize],
+    ["Talle (US)", variant?.usSize],
+    ["Talle (UK)", variant?.ukSize],
+    ["Talle (EU)", variant?.euSize],
   ].forEach(([name, value]) => addSelected(name, value));
 
   return selected;
@@ -600,6 +608,7 @@ function getVariantId(variant: any) {
     variant?.id ||
       variant?._id ||
       variant?.variantId ||
+      variant?.sourceVariantId ||
       variant?.admin_graphql_api_id ||
       variant?.sku ||
       variant?.title ||
@@ -715,6 +724,8 @@ function normalizeBreakdown(product: ShopXProduct): PricingBreakdownRow[] {
 }
 
 function getRawFinalPriceUSD(product: ShopXProduct) {
+  if (product.checkoutEnabled === false || product.freightRequiresReview ||
+      (product.pricingStatus && product.pricingStatus !== "ready")) return 0;
   const rawProduct = product as any;
   const breakdown = normalizeBreakdown(product);
   const breakdownTotal = breakdown.reduce(
@@ -729,7 +740,6 @@ function getRawFinalPriceUSD(product: ShopXProduct) {
     toNumber(rawProduct?.finalPriceUSD, 0) ||
     toNumber(rawProduct?.estimatedUSD, 0) ||
     toNumber(breakdownTotal, 0) ||
-    toNumber(rawProduct?.priceUSD, 0) ||
     0
   );
 }
@@ -1183,16 +1193,19 @@ export function getSelectableOptionGroups(
 export function buildInitialSelectedOptions(
   product: ShopXProduct,
 ): SelectedProductOptions {
-  const existing = product.selectedOptions || {};
+  const explicitId = product.selectedVariantId || product.selectedVariant?.id;
+  const explicitVariant = explicitId ? collectProductVariants(product).find((variant: any) => getVariantId(variant) === explicitId) : product.selectedVariant;
+  const existing = { ...(explicitVariant ? extractVariantSelectedOptions(explicitVariant, product) : {}), ...product.selectedOptions };
   const groups = getSelectableOptionGroups(product);
-  const selected: SelectedProductOptions = {};
+  const selected: SelectedProductOptions = { ...existing };
 
   groups.forEach((group) => {
     const existingValue = Object.entries(existing).find(
       ([name]) => normalizeForCompare(name) === normalizeForCompare(group.name),
     )?.[1];
 
-    selected[group.name] = cleanString(existingValue) || group.values[0];
+    const value = cleanString(existingValue);
+    if (value && group.values.includes(value)) selected[group.name] = value;
   });
 
   return selected;
@@ -1216,7 +1229,7 @@ function optionSelectionsMatch(
 
     if (!match) return false;
 
-    return normalizeForCompare(match[1]) === normalizeForCompare(value);
+    return cleanString(match[1]) === cleanString(value);
   });
 }
 
@@ -1264,6 +1277,13 @@ function getBaseSourcePriceUSD(product: ShopXProduct) {
   );
 }
 
+function uniqueStructuredVariant(variants: any[], product: ShopXProduct) {
+  const unique = new Map(variants.map(variant => [JSON.stringify([getVariantId(variant), variant?.sku, variant?.sourceVariantId,
+    Object.entries(extractVariantSelectedOptions(variant, product)).sort(([a], [b]) => a.localeCompare(b)),
+    getVariantPriceUSD(variant), variant?.available, variant?.availableForSale, variant?.stock]), variant]));
+  return unique.size === 1 ? [...unique.values()][0] : null;
+}
+
 function findStructuredProductVariant(
   product: ShopXProduct,
   selectedOptions?: SelectedProductOptions,
@@ -1287,30 +1307,23 @@ function findStructuredProductVariant(
       variant?.storage ||
       variant?.size ||
       variant?.shoeSize ||
-      variant?.usSize
+      variant?.usSize || variant?.ukSize || variant?.euSize
     );
   });
 
   if (!variants.length) return null;
 
   if (selectedVariantId) {
-    const byId = variants.find(
-      (variant: any) => getVariantId(variant) === selectedVariantId,
-    );
-    if (byId) return byId;
+    const idMatches = variants.filter((variant: any) => getVariantId(variant) === selectedVariantId);
+    const byId = uniqueStructuredVariant(idMatches, product);
+    if (byId && (!Object.keys(selected).length || optionSelectionsMatch(extractVariantSelectedOptions(byId, product), selected))) return byId;
   }
 
   // Regla senior/ecommerce: NO adivinamos variantes por match parcial.
   // Si el usuario eligió Capacidad + Color, necesitamos una variante que coincida con ambas.
   // El bug del precio USD 12.495 venía de elegir una variante carísima por coincidencia parcial.
-  return (
-    variants.find((variant: any) =>
-      optionSelectionsMatch(
-        extractVariantSelectedOptions(variant, product),
-        selected,
-      ),
-    ) || null
-  );
+  const matches = variants.filter((variant: any) => optionSelectionsMatch(extractVariantSelectedOptions(variant, product), selected));
+  return uniqueStructuredVariant(matches, product);
 }
 
 function isProbablyAbsoluteVariantPrice(price: number, basePrice: number) {
@@ -1523,6 +1536,7 @@ export function applySelectedProductOptions(
   const selectedVariant: SelectedProductVariant | undefined = structuredVariant
     ? {
         id: getVariantId(structuredVariant),
+        sourceVariantId: cleanString(structuredVariant?.sourceVariantId) || undefined,
         sku: cleanString(structuredVariant?.sku),
         title: getVariantTitle(structuredVariant, variantSelected),
         priceUSD: structuredVariantPrice || undefined,
@@ -1564,6 +1578,7 @@ export function applySelectedProductOptions(
     selectedOptions: variantSelected,
     selectedVariant,
     selectedVariantId: selectedVariant?.id,
+    sourceVariantId: selectedVariant?.sourceVariantId || (selectedVariant?.id === product.selectedVariantId ? product.sourceVariantId : undefined),
     priceUSD: selectedSourcePrice > 0 ? selectedSourcePrice : product.priceUSD,
     imageUrl: selectedImage || product.imageUrl,
     image: selectedImage || product.image,

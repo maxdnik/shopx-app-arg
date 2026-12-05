@@ -6,7 +6,7 @@ import { ActivityIndicator, FlatList, Keyboard, Modal, ScrollView, StyleSheet, T
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBottomNav } from "../components/AppBottomNav";
 import { formatUSD } from "../lib/api";
-import { catalogOfferTarget, CONDITION_LABELS, EMPTY_SEARCH_FACETS, mergeCatalogPages, searchCatalog, type CatalogOffer, type CatalogProduct, type CatalogSearchPage, type FacetValue, type SearchFilters } from "../lib/search";
+import { hasConfirmedCatalogPrice, compareCatalogPrices, catalogOfferTarget, CONDITION_LABELS, EMPTY_SEARCH_FACETS, mergeCatalogPages, searchCatalog, type CatalogOffer, type CatalogProduct, type CatalogSearchPage, type FacetValue, type SearchFilters } from "../lib/search";
 
 const sorts: { value: SearchFilters["sort"]; label: string }[] = [
   { value: "relevant", label: "Relevancia" }, { value: "price-asc", label: "Menor precio" },
@@ -110,7 +110,7 @@ export default function SearchScreen() {
         <View style={s.imageWrap}><Image source={{ uri: item.images[0] || item.bestOffer.imageUrl }} contentFit="contain" style={s.image} cachePolicy="memory-disk" /></View>
         <View style={s.cardInfo}><Text style={s.brand} numberOfLines={1}>{item.brand || item.bestOffer.store}</Text><Text style={s.productTitle} numberOfLines={2}>{item.shortTitle || item.title}</Text><Text style={s.meta}>{CONDITION_LABELS[item.bestOffer.condition] || item.bestOffer.condition} · {sourceLabel(item.bestOffer.source)}</Text>
           {!!item.rating && <Text style={s.rating}>{item.rating.toFixed(1)} ★{item.reviewsCount ? ` (${item.reviewsCount.toLocaleString("es-AR")})` : ""}</Text>}
-          <Text style={s.priceLabel}>{item.offerCount > 1 ? "Desde · Final Argentina" : "Final Argentina"}</Text><Text style={s.price}>{item.minFinalPriceUSD > 0 ? `USD ${formatUSD(item.minFinalPriceUSD)}` : "Consultar"}</Text>
+          <Text style={s.priceLabel}>{hasConfirmedCatalogPrice(item.bestOffer) ? (item.offerCount > 1 ? "Desde · Final Argentina" : "Final Argentina") : "Precio a confirmar"}</Text><Text style={s.price}>{hasConfirmedCatalogPrice(item.bestOffer) ? `USD ${formatUSD(item.minFinalPriceUSD)}` : "Consultar"}</Text>
           <Text style={s.offerCount}>{!item.offers.some(offer => catalogOfferTarget(item, offer)) ? "No disponible" : item.offerCount > 1 ? `${item.offerCount} ofertas · Comparar →` : "Ver producto →"}</Text>
         </View>
       </TouchableOpacity>}
@@ -127,9 +127,9 @@ export default function SearchScreen() {
     </View></View></Modal>
     <Modal visible={!!selectedProduct} animationType="slide" transparent onRequestClose={() => setSelectedProduct(null)}><View style={s.overlay}><TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setSelectedProduct(null)} accessibilityRole="button" accessibilityLabel="Cerrar ofertas" /><View style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}>
       <View style={s.resultHeader}><Text style={[s.sheetTitle, { flex: 1 }]} numberOfLines={2}>{selectedProduct?.shortTitle || selectedProduct?.title}</Text><TouchableOpacity style={s.icon} onPress={() => setSelectedProduct(null)} accessibilityRole="button" accessibilityLabel="Cerrar"><Feather name="x" size={24} color="#082A49" /></TouchableOpacity></View>
-      <ScrollView>{selectedProduct && [...selectedProduct.offers].sort((a, b) => a.finalPriceUSD - b.finalPriceUSD).map(offer => <View key={offer.id} style={s.offer}><Text style={s.sectionTitle}>{offer.store}</Text><Text style={s.meta}>{CONDITION_LABELS[offer.condition] || offer.condition}</Text><Text style={s.price}>USD {formatUSD(offer.finalPriceUSD)}</Text><Text style={s.meta}>Final Argentina</Text>
+      <ScrollView>{selectedProduct && [...selectedProduct.offers].sort(compareCatalogPrices).map(offer => <View key={offer.id} style={s.offer}><Text style={s.sectionTitle}>{offer.store}</Text><Text style={s.meta}>{CONDITION_LABELS[offer.condition] || offer.condition}</Text><Text style={s.price}>{hasConfirmedCatalogPrice(offer) ? `USD ${formatUSD(offer.finalPriceUSD)}` : "Consultar"}</Text><Text style={s.meta}>{hasConfirmedCatalogPrice(offer) ? "Final Argentina" : "Precio a confirmar"}</Text>
         {offer.freightRequiresReview && <Text style={s.meta}>Envío sujeto a revisión.</Text>}
-        <TouchableOpacity accessibilityRole="button" disabled={!catalogOfferTarget(selectedProduct, offer)} style={[s.button, !catalogOfferTarget(selectedProduct, offer) && { opacity: 0.4 }]} onPress={() => openOffer(selectedProduct, offer)}><Text style={s.buttonText}>{catalogOfferTarget(selectedProduct, offer) ? "Elegir esta oferta" : "No disponible"}</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" disabled={!catalogOfferTarget(selectedProduct, offer)} style={[s.button, !catalogOfferTarget(selectedProduct, offer) && { opacity: 0.4 }]} onPress={() => openOffer(selectedProduct, offer)}><Text style={s.buttonText}>{catalogOfferTarget(selectedProduct, offer) ? (hasConfirmedCatalogPrice(offer) ? "Elegir esta oferta" : "Ver y cotizar") : "No disponible"}</Text></TouchableOpacity>
       </View>)}</ScrollView>
     </View></View></Modal>
     <AppBottomNav />

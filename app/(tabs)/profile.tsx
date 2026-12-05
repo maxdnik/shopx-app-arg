@@ -1,4 +1,5 @@
-import { router, useFocusEffect } from "expo-router";
+import { checkoutReturnPath } from "../../lib/checkout-navigation";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import {
   getNativeGoogleIdToken,
@@ -216,6 +217,8 @@ function MenuRow({ item }: { item: MenuItem }) {
 }
 
 export default function ProfileScreen() {
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+  const returnToCart = returnTo === "cart";
   const scrollRef = useRef<ScrollView | null>(null);
   const { favoritesCount } = useFavorites();
 
@@ -350,6 +353,8 @@ export default function ProfileScreen() {
       setCheckoutProfile(account.checkoutProfile);
       hydrateForm(account.user);
       await loadProfileOrders(account.user);
+      if (checkoutReturnPath(returnTo, account.checkoutProfile.complete)) router.replace("/cart");
+      else if (returnToCart) setEditCheckoutData(true);
     } catch {
       // Login succeeded; account endpoint can be retried later.
     }
@@ -852,6 +857,7 @@ export default function ProfileScreen() {
       setCheckoutProfile(account.checkoutProfile);
       hydrateForm(account.user);
       setEditCheckoutData(false);
+      if (checkoutReturnPath(returnTo, account.checkoutProfile.complete)) router.replace("/cart");
 
       Alert.alert("Datos guardados", "Tu perfil de compra quedó actualizado.");
     } catch (error: any) {

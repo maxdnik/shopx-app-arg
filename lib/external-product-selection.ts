@@ -44,3 +44,10 @@ export function amazonSelectionUrl(sourceUrl: string, variation?: AmazonSelectio
   if (retailerProductIdsFromUrl(original)[0] === asin) return original;
   return variation.url ? amazonUrl(variation.url) : `https://www.amazon.com/dp/${asin}`;
 }
+
+/** Changing ASIN must not carry the previous offer's opaque IDs into the new purchase. */
+export function selectedExternalOfferIdentity(sourceUrl: string, selectedUrl: string, requested: { sourceId?: string; offerId?: string }, quoted: { sourceId?: string; offerId?: string }) {
+  return retailerProductKey(sourceUrl) === retailerProductKey(selectedUrl)
+    ? { sourceId: requested.sourceId || quoted.sourceId, offerId: requested.offerId || quoted.offerId }
+    : { sourceId: quoted.sourceId || retailerProductIdsFromUrl(selectedUrl)[0], offerId: quoted.offerId };
+}

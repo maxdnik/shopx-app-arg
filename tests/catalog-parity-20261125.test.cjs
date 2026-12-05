@@ -188,3 +188,18 @@ test("Profile postal validation rejects nonexistent provinces and allows explici
   assert.equal(postal.resolvePostalSelection(selected, "1804", "Canning", "Buenos Aires"), "");
   assert.match(postal.resolvePostalSelection({ ...selected, selectedLocalityKey: "unknown" }, "1804", "Canning", "Buenos Aires"), /Elegí/);
 });
+
+
+test("catalog review and unavailable prices remain discoverable without zero finals", () => {
+  const search = load("lib/search.ts", { "./request": {} });
+  const offer = { id: "one", source: "amazon", sourceId: "B012345678", sourceUrl: "https://www.amazon.com/dp/B012345678",
+    priceUSD: 25, finalPriceUSD: 100, available: true, importability: "eligible", condition: "new", store: "Amazon" };
+  const product = { slug: "canonical-title", title: "Test fixture", images: ["https://example.test/photo.jpg"], offers: [offer] };
+  const pending = { ...offer, id: "two", finalPriceUSD: 0, pricingStatus: "unavailable", checkoutEnabled: false };
+  assert.equal(search.hasConfirmedCatalogPrice(pending), false);
+  assert.ok(search.catalogOfferTarget(product, pending));
+  assert.equal(search.hasConfirmedCatalogPrice({ ...offer, freightRequiresReview: true }), false);
+  assert.equal(search.hasConfirmedCatalogPrice({ ...offer, pricingStatus: "review" }), false);
+  assert.equal([pending, offer].sort(search.compareCatalogPrices)[0].id, "one");
+  assert.equal(search.hasConfirmedCatalogPrice(offer), true);
+});

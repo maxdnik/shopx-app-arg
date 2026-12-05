@@ -1,3 +1,4 @@
+import { offeredIdentityIssue, identitySummary } from "../../lib/product-identity";
 import {
   basketCartProducts,
   calculateQuoteBasket,
@@ -22,7 +23,7 @@ import {
 import { addProductsToCart } from "../../lib/cart-store";
 import { formatUSD } from "../../lib/api";
 import { buildApiUrl } from "../../lib/config";
-import { amazonSelectionUrl, initialAmazonSelection } from "../../lib/external-product-selection";
+import { amazonSelectionUrl, selectedExternalOfferIdentity, initialAmazonSelection } from "../../lib/external-product-selection";
 
 const navy = "#082A4D";
 const muted = "#617590";
@@ -293,6 +294,8 @@ export default function ExternalProductScreen() {
       controller.abort();
     };
   }, [selectedUrl, loading, selectionReady]);
+  const quotedProduct = quote ? basketCartProducts(quote)[0]?.product : null;
+  const offerIdentityIssue = offeredIdentityIssue(params, quotedProduct || null);
   const finalPrice = quote?.pricing.totalFinal || 0;
   const title = product?.title || fallbackTitle;
   const rating = number(product?.rating || first(params.rating));
@@ -313,7 +316,7 @@ export default function ExternalProductScreen() {
   async function addToCart() {
     if (
       !quote ||
-      !selectionReady ||
+      !selectionReady || !!offerIdentityIssue ||
       pricingLoading ||
       adding ||
       !canCheckoutBasket(quote)
@@ -330,7 +333,12 @@ export default function ExternalProductScreen() {
           ...item,
           product: {
             ...item.product,
-            selectedOptions: selected,
+            selectedOptions: { ...item.product.selectedOptions, ...selected },
+            source, ...selectedExternalOfferIdentity(sourceUrl, selectedUrl, { sourceId: first(params.sourceId), offerId: first(params.offerId) }, item.product),
+            condition: first(params.condition) || item.product.condition,
+            model: first(params.model) || item.product.model,
+            pack: first(params.pack) || item.product.pack,
+            sizeSystem: first(params.sizeSystem) || item.product.sizeSystem,
             images: gallery,
             imageUrl: activeImage,
           },
@@ -384,6 +392,8 @@ export default function ExternalProductScreen() {
         )}
         {!!error && <Text style={styles.error}>{error}</Text>}
 
+        {!!offerIdentityIssue && <Text accessibilityRole="alert" style={{ color: "#B42318", padding: 18 }}>{offerIdentityIssue}</Text>}
+        {quotedProduct && identitySummary(quotedProduct).map(line => <Text key={line} style={{ color: navy, paddingHorizontal: 18 }}>{line}</Text>)}
         {!!pricingError && (
           <Text style={{ color: "#B42318", padding: 18 }}>{pricingError}</Text>
         )}
@@ -532,7 +542,7 @@ export default function ExternalProductScreen() {
             !quote ||
             pricingLoading ||
             adding ||
-            !selectionReady ||
+            !selectionReady || !!offerIdentityIssue ||
             !canCheckoutBasket(quote)
           }
         >
