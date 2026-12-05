@@ -1,7 +1,8 @@
+import { offeredIdentityIssue, identitySummary, resolvedSelectionIssue } from "../../lib/product-identity";
 import { ImageViewer } from "../../components/ImageViewer";
 import { PriceSummary } from "../../components/PriceSummary";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { addProductToCart } from "../../lib/cart-store";
 import { useFavoriteProduct } from "../../hooks/useFavorites";
 import {
@@ -491,6 +492,7 @@ function ProductOptionSelector({
 
 export default function ProductDetailScreen() {
   const params = useLocalSearchParams();
+  const loadVersion = useRef(0);
   const routeSlug = String(params.slug || params.id || "");
   const { width: screenWidth } = useWindowDimensions();
   const imageCardWidth = Math.max(280, screenWidth - 36);
@@ -513,9 +515,9 @@ export default function ProductDetailScreen() {
   const [selectionRetry, setSelectionRetry] = useState(0);
 
   async function loadProduct(options?: { silent?: boolean }) {
+    const version = ++loadVersion.current;
     if (!routeSlug) {
-      setProduct(null);
-      setErrorMessage("No pudimos cargar el producto.");
+      if (version === loadVersion.current) { setProduct(null); setErrorMessage("No pudimos cargar el producto."); }
       setLoading(false);
       return;
     }
@@ -529,6 +531,7 @@ export default function ProductDetailScreen() {
     try {
       const destination = await getCurrentPricingDestination();
       const result = await getProductBySlug(routeSlug, destination);
+      if (version !== loadVersion.current) return;
 
       if (!result) {
         setProduct(null);
@@ -536,7 +539,7 @@ export default function ProductDetailScreen() {
         return;
       }
 
-      setProduct(result);
+      setProduct({ ...result, offerId: typeof params.offerId === "string" ? params.offerId : result.offerId, sourceId: result.sourceId || (typeof params.sourceId === "string" ? params.sourceId : undefined) });
       setSelectedOptions(buildInitialSelectedOptions(result));
       setResolvedSelectionProduct(null);
       setActiveImageIndex(0);
@@ -544,6 +547,7 @@ export default function ProductDetailScreen() {
 
       try {
         const products = await getProducts(48, destination);
+        if (version !== loadVersion.current) return;
         const currentCategory = getCategoryLabel(result);
         const currentBrand = getBrand(result);
 
@@ -564,21 +568,20 @@ export default function ProductDetailScreen() {
         setRelatedProducts(related);
       } catch (relatedError) {
         console.log("ERROR RELATED PRODUCTS:", relatedError);
-        setRelatedProducts([]);
+        if (version === loadVersion.current) setRelatedProducts([]);
       }
     } catch (error) {
       console.log("ERROR PRODUCT DETAIL:", error);
-      setProduct(null);
-      setErrorMessage("No pudimos cargar el producto.");
+      if (version === loadVersion.current) { setProduct(null); setErrorMessage("No pudimos cargar el producto."); }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (version === loadVersion.current) { setLoading(false); setRefreshing(false); }
     }
   }
 
   useEffect(() => {
     loadProduct();
-  }, [routeSlug]);
+    return () => { loadVersion.current += 1; };
+  }, [routeSlug, params.offerId]);
 
   const selectedOptionsSignature = useMemo(() => {
     return Object.entries(selectedOptions)
@@ -606,6 +609,11 @@ export default function ProductDetailScreen() {
       return;
     }
 
+    if (!optionGroups.every(group => selectedOptions[group.name])) {
+      setResolvedSelectionProduct(null); setVariantPricingLoading(false);
+      setVariantPricingError("Elegí las opciones del producto para confirmar la variante.");
+      return;
+    }
     let cancelled = false;
 
     async function resolveSelectedVariantPricing() {
@@ -638,6 +646,8 @@ export default function ProductDetailScreen() {
 
         if (cancelled) return;
         if (!resolved[0]) throw new Error("No pudimos confirmar esa variante. Volvé a intentar.");
+        const selectionIssue = resolvedSelectionIssue(localProduct, resolved[0]);
+        if (selectionIssue) throw new Error(selectionIssue);
 
         const nextProduct = resolved[0]
           ? applySelectedProductOptions(
@@ -689,7 +699,9 @@ export default function ProductDetailScreen() {
 
   const selectionVerified = !optionGroups.length || !!resolvedSelectionProduct;
   const unavailable = effectiveProduct?.available === false || effectiveProduct?.selectedVariant?.available === false;
-  const purchaseBlocked = !selectionVerified || variantPricingLoading || !!variantPricingError || unavailable;
+  const priceUnavailable = !effectiveProduct || getDisplayFinalPriceUSD(effectiveProduct) <= 0;
+  const offerIdentityIssue = offeredIdentityIssue(params, product);
+  const purchaseBlocked = Boolean(offerIdentityIssue) || !selectionVerified || variantPricingLoading || !!variantPricingError || unavailable || priceUnavailable;
 
   const { isFavorite, updatingFavorite, toggleFavorite } =
     useFavoriteProduct(product);
@@ -1088,7 +1100,7 @@ export default function ProductDetailScreen() {
 
             <BreakdownRow
               label="Total final Argentina"
-              value={finalPrice ? `USD ${formatUSD(finalPrice)}` : "USD 0"}
+              value={finalPrice ? `USD ${formatUSD(finalPrice)}` : "Precio a confirmar"}
               strong
             />
           </View>
@@ -1113,6 +1125,8 @@ export default function ProductDetailScreen() {
         </View>
 
         <View style={styles.actionsBlock}>
+          {effectiveProduct && identitySummary(effectiveProduct).map(line => <Text key={line} style={{ color: navy, marginBottom: 6 }}>{line}</Text>)}
+          {!!offerIdentityIssue && <Text accessibilityRole="alert" style={{ color: "#B42318", marginBottom: 12 }}>{offerIdentityIssue}</Text>}
           {!!variantPricingError && <TouchableOpacity accessibilityRole="button" onPress={() => setSelectionRetry(value => value + 1)} style={{ paddingVertical: 12 }}><Text style={{ color: "#B42318", textAlign: "center" }}>{variantPricingError} Tocá para reintentar.</Text></TouchableOpacity>}
           <TouchableOpacity
             style={[
@@ -1128,7 +1142,7 @@ export default function ProductDetailScreen() {
             ) : (
               <>
                 <Feather name="shopping-cart" size={20} color={white} />
-                <Text style={styles.addToCartText}>{unavailable ? "No disponible" : "Agregar al carrito"}</Text>
+                <Text style={styles.addToCartText}>{unavailable ? "No disponible" : priceUnavailable ? "Precio a confirmar" : "Agregar al carrito"}</Text>
               </>
             )}
           </TouchableOpacity>

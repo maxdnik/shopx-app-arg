@@ -75,8 +75,8 @@ function getPaymentReturnBanner(payment?: string | string[]) {
     return {
       type: "pending",
       icon: "clock-outline",
-      title: "Pago pendiente",
-      text: "Mercado Pago informó que el pago quedó pendiente o en proceso. Te avisaremos cuando se confirme.",
+      title: "Consultando el pago",
+      text: "Volviste del pago. Estamos consultando su estado real; el enlace de regreso no confirma el resultado.",
     };
   }
 
@@ -84,8 +84,8 @@ function getPaymentReturnBanner(payment?: string | string[]) {
     return {
       type: "failure",
       icon: "alert-circle-outline",
-      title: "Pago no completado",
-      text: "El pago no se completó. Podés intentar nuevamente desde este pedido.",
+      title: "Volviste del pago",
+      text: "Revisá el estado actualizado del pedido antes de intentar otro pago. El enlace de regreso no confirma una cancelación.",
     };
   }
 

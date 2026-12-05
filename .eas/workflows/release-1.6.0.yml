@@ -1,0 +1,32 @@
+# Manual execution only: start from the reviewed Git SHA after backend readiness.
+# Uploading iOS to App Store Connect is separate from Apple review and release.
+name: ShopX 1.6.0 — identidad y continuidad de compra
+jobs:
+  verify:
+    name: Verify ShopX 1.6.0
+    environment: production
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - run: npm run verify:release
+  ios:
+    name: Build ShopX 1.6.0 iOS
+    needs: [verify]
+    type: build
+    params:
+      platform: ios
+      profile: production
+  android:
+    name: Build ShopX 1.6.0 Android
+    needs: [verify]
+    type: build
+    params:
+      platform: android
+      profile: production
+  submit_ios:
+    name: Upload ShopX 1.6.0 to App Store Connect
+    needs: [ios]
+    type: submit
+    params:
+      build_id: ${{ needs.ios.outputs.build_id }}
+      profile: production

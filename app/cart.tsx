@@ -1,7 +1,7 @@
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBottomNav } from "../components/AppBottomNav";
 import { PriceSummary } from "../components/PriceSummary";
@@ -15,6 +15,9 @@ import { AppOrderBuyer, createMercadoPagoCheckout } from "../lib/orders";
 import { mercadoPagoUrl, samePaymentAmount } from "../lib/payment-handoff";
 import { PURCHASE_TERMS_ERROR, PURCHASE_TERMS_LABEL, PURCHASE_TERMS_URL, purchaseTermsInput } from "../lib/purchase-terms";
 import { ApiError } from "../lib/request";
+
+import { getPendingPayment, recoverPendingPayment, savePendingPayment, getUncertainCheckout, saveUncertainCheckout, clearUncertainCheckout, type PendingPayment, type PaymentStatus } from "../lib/pending-payment";
+import { identitySummary } from "../lib/product-identity";
 
 const navy = "#062B4F";
 const border = "#E2E8F0";
@@ -72,8 +75,15 @@ export default function CartScreen() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [pendingBenefit, setPendingBenefit] = useState<PendingBenefitAttempt | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<PendingPayment | null>(null);
+  const [uncertainPayment, setUncertainPayment] = useState(false);
+  const uncertainPaymentRef = useRef(false);
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(null);
+  const [paymentMessage, setPaymentMessage] = useState("");
+  const pendingPaymentRef = useRef<PendingPayment | null>(null);
   const [recoveredOrder, setRecoveredOrder] = useState("");
   const loadId = useRef(0);
+  const loadInFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const activeCode = useRef("");
   const reviewedKey = useRef("");
@@ -90,6 +100,7 @@ export default function CartScreen() {
 
   const loadCart = useCallback(async (requestedCode = activeCode.current) => {
     const id = ++loadId.current;
+    loadInFlight.current = true;
     controller.current?.abort();
     const aborter = new AbortController();
     controller.current = aborter;
@@ -112,6 +123,7 @@ export default function CartScreen() {
         setCouponInput("");
         setTermsAccepted(false);
         setPendingBenefit(null);
+        setPendingPayment(null); pendingPaymentRef.current = null; setPaymentStatus(null); setPaymentMessage(""); setUncertainPayment(false); uncertainPaymentRef.current = false;
         setRecoveredOrder("");
         activeUser.current = identity;
       }
@@ -127,6 +139,35 @@ export default function CartScreen() {
       setUser(nextUser);
       setProfileComplete(account.checkoutProfile.complete);
       setMissingFields(account.checkoutProfile.missingFields || []);
+      const uncertain = await getUncertainCheckout(nextUser.email);
+      if (id !== loadId.current) return;
+      setUncertainPayment(Boolean(uncertain)); uncertainPaymentRef.current = Boolean(uncertain);
+      if (uncertain) {
+        setPaymentMessage("La respuesta del inicio de pago se interrumpió. No tenemos un identificador para consultar ese intento. Revisá tus pedidos antes de volver a pagar; el carrito está conservado.");
+        return;
+      }
+      const paymentDraft = await getPendingPayment(nextUser.email);
+      if (id !== loadId.current) return;
+      setPendingPayment(paymentDraft); pendingPaymentRef.current = paymentDraft;
+      if (paymentDraft) {
+        setPaymentMessage("Estamos verificando el pago. Volver desde Mercado Pago no confirma su aprobación.");
+        try {
+          const recovery = await recoverPendingPayment(nextUser.email);
+          if (id !== loadId.current || !(await checkoutContextIsCurrent(id, nextUser.email))) return;
+          setPaymentStatus(recovery?.status || null);
+          setPendingPayment(recovery?.pending || null); pendingPaymentRef.current = recovery?.pending || null;
+          if (recovery?.status.completed) {
+            cartItems = await getCartItems(); setItems(cartItems);
+            setRecoveredOrder(recovery.status.orderNumber || "");
+            setPaymentMessage("");
+          } else if (recovery?.pending) return;
+          else setPaymentMessage("El intento terminó sin aprobación. Tu carrito se conserva; revisá el total antes de volver a pagar.");
+        } catch {
+          if (id !== loadId.current) return;
+          setPaymentMessage("No pudimos verificar este intento. Conservamos tu carrito. Revisá tus pedidos o volvé a consultar; no inicies otro pago todavía.");
+          return;
+        }
+      }
       const pending = await getPendingBenefitAttempt(nextUser.email);
       if (id !== loadId.current) return;
       setPendingBenefit(pending);
@@ -140,6 +181,7 @@ export default function CartScreen() {
         if (id !== loadId.current) return;
         setItems(cartItems);
         setPendingBenefit(null);
+        setPendingPayment(null); pendingPaymentRef.current = null; setPaymentStatus(null); setPaymentMessage(""); setUncertainPayment(false); uncertainPaymentRef.current = false;
         setRecoveredOrder(completed.orderNumber);
         requestedCode = "";
         activeCode.current = "";
@@ -176,7 +218,7 @@ export default function CartScreen() {
       if (id !== loadId.current) return;
       setPricingError(error instanceof Error ? error.message : "No pudimos actualizar el carrito.");
     } finally {
-      if (id === loadId.current) setLoading(false);
+      if (id === loadId.current) { loadInFlight.current = false; setLoading(false); }
     }
   }, []);
 
@@ -218,7 +260,11 @@ export default function CartScreen() {
   useFocusEffect(useCallback(() => {
     mounted.current = true;
     void loadCart();
+    let polls = 0;
+    const timer = setInterval(() => { if (pendingPaymentRef.current && !loadInFlight.current && polls++ < 6) void loadCart(); }, 4000);
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") { polls = 0; void loadCart(); } });
     return () => {
+      clearInterval(timer); subscription.remove();
       mounted.current = false;
       loadId.current += 1;
       controller.current?.abort();
@@ -241,7 +287,7 @@ export default function CartScreen() {
   };
 
   const emptyCart = () => {
-    if (checkoutBusy.current || pendingBenefit) return;
+    if (checkoutBusy.current || pendingBenefit || (pendingPaymentRef.current || uncertainPaymentRef.current)) return;
     Alert.alert("Vaciar carrito", "¿Querés eliminar todos los productos?", [
       { text: "Cancelar", style: "cancel" },
       { text: "Vaciar", style: "destructive", onPress: async () => {
@@ -256,7 +302,7 @@ export default function CartScreen() {
   };
 
   const applyCoupon = () => {
-    if (!user) { router.push("/profile"); return; }
+    if (!user) { router.push({ pathname: "/profile", params: { returnTo: "cart" } }); return; }
     const code = couponInput.trim().toUpperCase();
     if (!code) { setCouponError("Ingresá un cupón."); return; }
     void loadCart(code);
@@ -269,8 +315,8 @@ export default function CartScreen() {
   };
 
   const checkout = async () => {
-    if (checkoutBusy.current || loading || !items.length) return;
-    if (!user || !profileComplete) { router.push("/profile"); return; }
+    if (checkoutBusy.current || loading || !items.length || (pendingPaymentRef.current || uncertainPaymentRef.current)) return;
+    if (!user || !profileComplete) { router.push({ pathname: "/profile", params: { returnTo: "cart" } }); return; }
     if (!preview?.checkoutEnabled || !reviewedKey.current) {
       Alert.alert("Total pendiente", pricingError || "Actualizá el total antes de pagar.");
       return;
@@ -282,6 +328,7 @@ export default function CartScreen() {
     const generation = loadId.current;
     let createdOrder: { id: string; totalARS: number } | null = null;
     let submittedAttempt: PendingBenefitAttempt | null = null;
+    let ordinaryRequestStarted = false;
     try {
       const [account, currentItems] = await Promise.all([getAppAccount(), getCartItems()]);
       if (!mounted.current || generation !== loadId.current) return;
@@ -289,7 +336,7 @@ export default function CartScreen() {
         setProfileComplete(false);
         setMissingFields(account.checkoutProfile.missingFields || []);
         Alert.alert("Completá tus datos", "Revisá el CUIT y la dirección de entrega.", [
-          { text: "Cerrar" }, { text: "Mi cuenta", onPress: () => router.push("/profile") },
+          { text: "Cerrar" }, { text: "Mi cuenta", onPress: () => router.push({ pathname: "/profile", params: { returnTo: "cart" } }) },
         ]);
         return;
       }
@@ -336,18 +383,37 @@ export default function CartScreen() {
         await Linking.openURL(mercadoPagoUrl(payment));
         return;
       }
+      await saveUncertainCheckout(currentUser.email, { phase: "uncertain", createdAt: new Date().toISOString(), items: checkoutItems(currentItems).map((item, index) => ({ ...item, cartAddedAt: currentItems[index].addedAt })) });
+      if (!(await checkoutContextIsCurrent(generation, currentUser.email))) { await clearUncertainCheckout(currentUser.email); return; }
+      ordinaryRequestStarted = true;
       const payment = await createMercadoPagoCheckout({
         buyer, destination, items: checkoutItems(currentItems) as any,
         expectedTotalARS: preview.totalARS, termsAcceptance,
       });
-      if (!(await checkoutContextIsCurrent(generation, currentUser.email))) return;
+      // Persist the response under the initiating account even if focus/account changed in flight.
       if (!samePaymentAmount(preview.totalARS, payment.totalARS)) {
         await loadCart();
         Alert.alert("Precio actualizado", "Revisá el nuevo total y volvé a confirmar.");
         return;
       }
-      await Linking.openURL(mercadoPagoUrl(payment));
+      const paymentUrl = mercadoPagoUrl(payment);
+      const draft: PendingPayment = { checkoutSessionId: payment.checkoutSessionId || "", url: paymentUrl, createdAt: new Date().toISOString(),
+        items: checkoutItems(currentItems).map((item, index) => ({ ...item, cartAddedAt: currentItems[index].addedAt })) };
+      await savePendingPayment(currentUser.email, draft);
+      if (!(await checkoutContextIsCurrent(generation, currentUser.email))) return;
+      setUncertainPayment(false); uncertainPaymentRef.current = false;
+      setPendingPayment(draft); pendingPaymentRef.current = draft;
+      setPaymentMessage("Pago iniciado. Al volver verificaremos su estado. Tus productos se conservan hasta confirmar el pedido.");
+      await Linking.openURL(paymentUrl);
     } catch (error) {
+      if (ordinaryRequestStarted) {
+        const definite = error instanceof ApiError && [400, 401, 403, 404, 409, 422, 428].includes(error.status);
+        if (definite) await clearUncertainCheckout(user.email);
+        else if (await getUncertainCheckout(user.email)) {
+          setUncertainPayment(true); uncertainPaymentRef.current = true;
+          setPaymentMessage("El resultado del inicio de pago es incierto. Revisá tus pedidos antes de continuar; no se reintentará automáticamente.");
+        }
+      }
       if (createdOrder) {
         if (!(await checkoutContextIsCurrent(generation, user.email).catch(() => false))) return;
         router.replace({ pathname: "/order/[id]", params: { id: createdOrder.id } });
@@ -374,7 +440,7 @@ export default function CartScreen() {
   };
 
   const destination = destinationFor(user);
-  const disabled = checkoutLoading || loading || Boolean(pendingBenefit);
+  const disabled = checkoutLoading || loading || Boolean(pendingBenefit) || Boolean(pendingPayment) || uncertainPayment;
   const total = preview?.totalARS;
   const fullyCovered = Boolean(benefit && preview?.totalUSD === 0 && total === 0);
   const paymentLabel = !user ? "Iniciar sesión" : !profileComplete ? "Completar mis datos"
@@ -393,8 +459,18 @@ export default function CartScreen() {
           </View>
 
           {recoveredOrder ? <TouchableOpacity accessibilityRole="button" style={s.address} onPress={() => router.push({ pathname: "/order/[id]", params: { id: recoveredOrder } })}>
-            <Feather name="check-circle" size={22} color="#087C59" /><View style={{ flex: 1 }}><Text style={s.cardTitle}>Canje confirmado</Text><Text style={s.addressText}>Ver pedido {recoveredOrder}</Text></View><Feather name="chevron-right" size={20} color={navy} />
+            <Feather name="check-circle" size={22} color="#087C59" /><View style={{ flex: 1 }}><Text style={s.cardTitle}>Pedido confirmado</Text><Text style={s.addressText}>Ver pedido {recoveredOrder}</Text></View><Feather name="chevron-right" size={20} color={navy} />
           </TouchableOpacity> : null}
+          {paymentMessage ? <View style={s.summary}>
+            <Text style={s.cardTitle}>Seguimiento del pago</Text><Text style={s.addressText}>{paymentMessage}</Text>
+            <TouchableOpacity accessibilityRole="button" disabled={loading} onPress={() => { void loadCart(); }}><Text style={s.link}>Consultar estado</Text></TouchableOpacity>
+            {pendingPayment && paymentStatus && ["created", "preference_created"].includes(paymentStatus.status) && !["approved", "pending", "in_process"].includes(paymentStatus.paymentStatus) ?
+              <TouchableOpacity accessibilityRole="button" onPress={() => { void Linking.openURL(pendingPayment.url).catch(() => Alert.alert("No pudimos abrir el pago", "Tu intento sigue guardado. Volvé a intentar.")); }}><Text style={s.link}>Continuar el mismo pago</Text></TouchableOpacity> : null}
+            <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/orders")}><Text style={s.link}>Ver mis pedidos</Text></TouchableOpacity>
+            {uncertainPayment && user ? <TouchableOpacity accessibilityRole="button" onPress={() => Alert.alert("Descartar sólo el aviso local", "Esto no cancela ningún pago en Mercado Pago. Revisá tus pedidos y pagos antes de iniciar otro intento.", [
+              { text: "Volver", style: "cancel" }, { text: "Ya revisé; descartar aviso", onPress: () => { void clearUncertainCheckout(user.email).then(() => { setUncertainPayment(false); uncertainPaymentRef.current = false; setPaymentMessage(""); void loadCart(); }).catch(() => Alert.alert("No pudimos guardar el cambio", "El aviso sigue conservado. Volvé a intentar.")); } },
+            ])}><Text style={s.link}>Revisé mis pedidos: resolver aviso</Text></TouchableOpacity> : null}
+          </View> : null}
           {pendingBenefit ? <View style={s.summary}>
             <Text style={s.cardTitle}>Canje pendiente de confirmación</Text>
             <Text style={s.addressText}>Cupón {pendingBenefit.payload.code} · {moneyARS(pendingBenefit.payload.expectedTotalARS)}</Text>
@@ -421,7 +497,7 @@ export default function CartScreen() {
                     <View style={s.itemInfo}>
                       <Text style={s.brand} numberOfLines={1}>{item.product.brand || item.product.store || "ShopX"}</Text>
                       <Text style={s.productTitle} numberOfLines={3}>{item.product.title}</Text>
-                      {getSelectedOptionsSummary(item.product).map(option => <Text key={option} style={s.option}>{option}</Text>)}
+                      {[...getSelectedOptionsSummary(item.product), ...identitySummary(item.product)].map(option => <Text key={option} style={s.option}>{option}</Text>)}
                       <View style={s.itemBottom}>
                         <View><Text style={s.priceLabel}>Precio USA</Text><Text style={s.price}>{Number.isFinite(price) && price > 0 ? "USD " + formatUSD(price) : "A confirmar"}</Text></View>
                         <View style={s.quantity}>
@@ -435,7 +511,7 @@ export default function CartScreen() {
                 })}
               </View>
 
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Editar dirección de entrega" style={s.address} disabled={checkoutLoading} onPress={() => router.push("/profile")}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Editar dirección de entrega" style={s.address} disabled={checkoutLoading} onPress={() => router.push({ pathname: "/profile", params: { returnTo: "cart" } })}>
                 <Feather name="map-pin" size={22} color={navy} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.cardTitle}>Enviar a</Text>

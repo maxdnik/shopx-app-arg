@@ -2,6 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ShopXProduct } from "./api";
 import { detectBrightDataRetailer, retailerProductKey } from "./quote-retailers";
 
+import { purchaseIdentity, selectionIdentity } from "./product-identity";
+
 const CART_KEY = "SHOPX_CART_V1";
 
 export type CartItem = {
@@ -28,30 +30,6 @@ function notifyCartChanged() {
   cartListeners.forEach((listener) => listener());
 }
 
-function getSelectionKey(product: ShopXProduct) {
-  const rawProduct = product as any;
-  const selectedOptions = rawProduct?.selectedOptions || {};
-
-  const optionKey = Object.entries(selectedOptions)
-    .map(([name, value]) => [
-      String(name || "").trim(),
-      String(value || "").trim(),
-    ])
-    .filter(([name, value]) => name && value)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, value]) => `${name}:${value}`)
-    .join("|");
-
-  const variantKey = String(
-    rawProduct?.selectedVariantId ||
-      rawProduct?.selectedVariant?.id ||
-      rawProduct?.selectedVariant?.sku ||
-      "",
-  ).trim();
-
-  return optionKey || variantKey;
-}
-
 /** Catalog slugs/Mongo IDs remain stable; quoted external offers keep merchant identity. */
 function productIdentity(input: { slug?: string; productId?: string; sourceUrl?: string; fallback?: string }) {
   const slug = String(input.slug || "").trim();
@@ -71,7 +49,7 @@ export function getProductKey(product: ShopXProduct) {
     fallback: product.title,
   });
 
-  const selectionKey = getSelectionKey(product);
+  const selectionKey = selectionIdentity(product);
 
   return selectionKey ? `${baseKey}__${selectionKey}` : baseKey;
 }
@@ -203,6 +181,14 @@ export async function clearCart() {
 
 export type PurchasedCartItem = {
   productId?: string;
+  source?: string;
+  sourceId?: string;
+  offerId?: string;
+  model?: string;
+  condition?: string;
+  pack?: string | number;
+  sizeSystem?: string;
+  sourceVariantId?: string;
   slug?: string;
   sourceUrl?: string;
   variantId?: string;
@@ -221,7 +207,7 @@ function purchasedItemKey(item: PurchasedCartItem) {
     .map(([name, value]) => [name.trim(), String(value).trim()])
     .filter(([name, value]) => name && value)
     .sort(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify({ identity, selections, variantId: item.variantId || "", sku: item.sku || "" });
+  return JSON.stringify({ identity, selection: selectionIdentity({ ...item, selectedVariantId: item.variantId, selectedOptions: Object.fromEntries(selections) }) });
 }
 
 /** Remove only the confirmed snapshot, preserving other lines and units added
@@ -243,8 +229,7 @@ export function settlePurchasedItems(purchased: PurchasedCartItem[], settlementI
       const key = purchasedItemKey({
         productId: product._id || product.id || product.externalId || product.slug,
         slug: product.slug, sourceUrl: product.sourceUrl, quantity: item.quantity,
-        variantId: product.selectedVariant?.sourceVariantId || product.selectedVariantId || product.selectedVariant?.id,
-        sku: product.selectedVariant?.sku,
+        ...purchaseIdentity(product),
         selections: product.selectedOptions || {},
       });
       let quantity = item.quantity;

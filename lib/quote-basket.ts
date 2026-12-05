@@ -20,6 +20,13 @@ export type BasketProduct = {
     status: "shipping_to_warehouse" | "shipping_to_other_zip" | "shipping_without_zip" | "unverified" | "forwarder_restricted";
   };
   usOriginShipping?: { status: string; amountUSD?: number };
+  source?: string;
+  sourceId?: string;
+  offerId?: string;
+  model?: string;
+  condition?: string;
+  pack?: string | number;
+  sizeSystem?: string;
   selectedColor?: string;
   selectedSize?: string;
 };
@@ -182,6 +189,8 @@ export function basketCartProducts(
         priceUSD: item.priceUSD ?? display?.priceUSD,
         imageUrl: item.imageUrl || item.image || display?.imageUrl,
         sourceUrl: item.sourceUrl || display?.sourceUrl,
+        source: item.source || display?.source, sourceId: item.sourceId || display?.sourceId, offerId: item.offerId || display?.offerId,
+        model: item.model || display?.model, condition: item.condition || display?.condition, pack: item.pack ?? display?.pack, sizeSystem: item.sizeSystem || display?.sizeSystem,
         selectedOptions: item.selectedOptions ||
           item.selections || {
             ...((item as any).selectedColor || display?.selectedColor

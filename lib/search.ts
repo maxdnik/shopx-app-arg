@@ -10,8 +10,14 @@ export type CatalogOffer = {
   imageUrl?: string;
   store: string;
   condition: string;
+  model?: string;
+  pack?: string | number;
+  sizeSystem?: string;
   priceUSD: number;
   finalPriceUSD: number;
+  pricingStatus?: "ready" | "review" | "unavailable";
+  checkoutEnabled?: boolean;
+  estimatedFinalUSD?: number | null;
   available: boolean;
   importability: "eligible" | "review" | "blocked" | "unknown";
   freightRequiresReview?: boolean;
@@ -60,7 +66,7 @@ export type CatalogSearchPage = {
   dynamicFacets: DynamicFacet[];
 };
 export const EMPTY_SEARCH_FACETS: CatalogFacets = { brands: [], stores: [], sources: [], conditions: [], importability: [], price: null };
-export const CONDITION_LABELS: Record<string, string> = { new: "Nuevo", open_box: "Open box", refurbished: "Reacondicionado", used: "Usado" };
+export const CONDITION_LABELS: Record<string, string> = { unknown: "Condición a confirmar", new: "Nuevo", open_box: "Open box", refurbished: "Reacondicionado", used: "Usado" };
 
 export function catalogSearchParams(query: string, filters: SearchFilters = {}, cursor?: string | null) {
   const params = new URLSearchParams({ q: query.trim(), limit: "24", sort: filters.sort || "relevant" });
@@ -92,7 +98,7 @@ export function catalogOfferTarget(product: CatalogProduct, offer: CatalogOffer)
   if (offer.available === false || offer.importability === "blocked") return null;
   if (offer.source === "shopx") {
     const id = product.officialProductSlug || offer.slug;
-    return id ? { pathname: "/product/[id]" as const, params: { id } } : null;
+    return id ? { pathname: "/product/[id]" as const, params: { id, offerId: offer.id, sourceId: offer.sourceId, condition: offer.condition || "", model: offer.model || "", pack: offer.pack === undefined ? "" : String(offer.pack), sizeSystem: offer.sizeSystem || "" } } : null;
   }
   if (!offer.sourceUrl) return null;
   let url: URL;
@@ -103,9 +109,22 @@ export function catalogOfferTarget(product: CatalogProduct, offer: CatalogOffer)
     params: {
       id: offer.sourceId, source: offer.source, url: url.href,
       title: offer.title || product.title, brand: product.brand || offer.store,
-      image: offer.imageUrl || product.images[0] || "", condition: CONDITION_LABELS[offer.condition] || offer.condition,
+      image: offer.imageUrl || product.images[0] || "", condition: offer.condition, offerId: offer.id, sourceId: offer.sourceId,
+      model: offer.model || "", pack: offer.pack === undefined ? "" : String(offer.pack), sizeSystem: offer.sizeSystem || "",
       rating: String(product.rating || ""), reviewsCount: String(product.reviewsCount || ""),
     },
   };
   return { pathname: "/quote" as const, params: { url: url.href } };
+}
+
+/** Keep discovery available without presenting an estimate or origin price as final. */
+export function hasConfirmedCatalogPrice(offer?: CatalogOffer) {
+  return Boolean(offer && (!offer.pricingStatus || offer.pricingStatus === "ready") &&
+    offer.checkoutEnabled !== false && !offer.freightRequiresReview &&
+    Number.isFinite(offer.finalPriceUSD) && offer.finalPriceUSD > 0);
+}
+export function compareCatalogPrices(left: CatalogOffer, right: CatalogOffer) {
+  const leftReady = hasConfirmedCatalogPrice(left), rightReady = hasConfirmedCatalogPrice(right);
+  return Number(rightReady) - Number(leftReady) ||
+    (leftReady && rightReady ? left.finalPriceUSD - right.finalPriceUSD : 0);
 }
